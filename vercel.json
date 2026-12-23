@@ -1,0 +1,11 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "buildCommand": "",
+  "outputDirectory": "public",
+  "regions": ["sfo1"],
+  "functions": {
+    "api/[action].js": { "maxDuration": 300, "includeFiles": "data/**", "supportsCancellation": true }
+  },
+  "rewrites": [{ "source": "/r/:code", "destination": "/index.html" }]
+}

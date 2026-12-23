@@ -1,0 +1,19 @@
+{
+  "name": "anagrams",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "start": "node src/server.js",
+    "wifi": "HOST=0.0.0.0 node src/server.js",
+    "test": "node --test",
+    "deploy": "npm test && npx vercel deploy --prod"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "redis": "^6.4.0"
+  }
+}

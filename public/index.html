@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Anagrams</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%23b07a45'/><text x='16' y='23' font-size='20' font-weight='700' text-anchor='middle' font-family='sans-serif' fill='%23231509'>A</text></svg>">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<button type="button" id="rulesOpen" title="Rules" aria-label="Rules"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.500-7 10-7 10 7 10 7-3.500 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg><span>Rules</span></button>
+<main id="home" class="screen" hidden>
+  <h1 class="logo" aria-label="Anagrams"></h1>
+  <form id="homeForm">
+    <label for="name">Your name</label>
+    <input id="name" maxlength="14" autocomplete="off" required>
+    <button id="homeGo" class="primary">Create a room</button>
+    <p class="error" id="homeError" role="alert"></p>
+  </form>
+  <form id="codeForm">
+    <label for="code">Have a room code?</label>
+    <div class="row"><input id="code" maxlength="4" autocomplete="off" required><button>Go</button></div>
+  </form>
+</main>
+
+<main id="lobby" class="screen" hidden>
+  <h2 id="lobbyTitle"></h2>
+  <div class="row"><input id="link" readonly aria-label="Link to share"><button id="copy">Copy link</button></div>
+  <ul id="lobbyPlayers"></ul>
+  <div id="bots" class="row" hidden>
+    <button data-level="easy">Easy</button>
+    <button data-level="medium">Medium</button>
+    <button data-level="hard">Hard</button>
+    <button data-level="superhuman">Superhuman</button>
+  </div>
+  <button id="mic" hidden>Turn on microphone</button>
+  <p class="note" id="lobbyNote"></p>
+  <button id="start" class="primary">Start game</button>
+  <p class="error" id="lobbyError" role="alert"></p>
+</main>
+
+<main id="game" hidden>
+  <div id="opponents"></div>
+  <div id="middle"></div>
+  <section id="me"></section>
+  <div id="tiles"></div>
+  <div id="news" role="status"></div>
+  <footer>
+    <p id="turn"></p>
+    <form id="claim">
+      <input id="word" maxlength="15" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Word" placeholder="Type a word or hold space for voice">
+      <button type="button" id="talk"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3ZM5.500 11.500a6.500 6.500 0 0 0 13 0M12 18v3"/></svg><span>Talk</span></button>
+    </form>
+    <p id="left"></p>
+  </footer>
+  <div id="over" hidden>
+    <h2></h2><ol></ol>
+    <button id="again" class="primary">Back to lobby</button>
+  </div>
+</main>
+<dialog id="rules" tabindex="-1" autofocus aria-labelledby="rulesTitle">
+  <h2 id="rulesTitle">How to play</h2>
+  <ol>
+    <li><b>Flip</b> Players take turns flipping a tile. You get 15 seconds each turn.</li>
+    <li><b>Call a word</b> The first player to form a word from the available letters gets it. It must be 3 letters or more.</li>
+    <li><b>Steal a word</b> You must use the whole word, add at least one new tile, and change the root word.
+      <table>
+        <thead><tr><th>From</th><th>To</th><th>OK?</th><th>Why</th></tr></thead>
+        <tbody>
+          <tr class="yes"><td>RIDE</td><td>DRIES</td><td>Yes</td><td>New root</td></tr>
+          <tr class="yes"><td>CAR + TON</td><td>CARTONS</td><td>Yes</td><td>You can join words</td></tr>
+          <tr class="no"><td>RIDE</td><td>RIDES</td><td>No</td><td>Same root</td></tr>
+          <tr class="no"><td>RIDE</td><td>DIRE</td><td>No</td><td>No new tile</td></tr>
+          <tr class="no"><td>RIDE</td><td>BIRD</td><td>No</td><td>Left out the E</td></tr>
+        </tbody>
+      </table>
+    </li>
+    <li><b>Finish</b> When all the tiles run out, you get 60 seconds to find any remaining words. The player with the most points wins.</li>
+  </ol>
+  <form method="dialog"><button class="primary">Got it</button></form>
+</dialog>
+<div id="paused" hidden>
+  <h2>Paused</h2><ol></ol>
+  <button class="primary">Resume</button>
+</div>
+<p id="offline" hidden>Reconnecting…</p>
+<script src="/layout.js"></script>
+<script src="/speech.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>
