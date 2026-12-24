@@ -171,3 +171,11 @@ test('a short drop does not pause, nor does one person leaving others', () => {
   room.advance(T + 20000 + TIMING.awayMs);
   assert.equal(room.data.paused, T + 20000);
 });
+
+test('bots only play words most people know', () => {
+  const loose = [...'QUODLOIDSICEDUITOPA'];
+  const words = buildable([], loose, 15, dict);
+  assert.ok(words.includes('CLOUD'));
+  for (const w of ['QUOD', 'LOID', 'SICE', 'DUIT', 'OPA']) assert.ok(!words.includes(w), w);
+  assert.deepEqual(words.filter(w => !dict.isKnown(w)), []);
+});

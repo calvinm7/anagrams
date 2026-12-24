@@ -70,6 +70,7 @@ export function waysToBuild(word, existing, loose) {
 export function judge(word, playerId, existing, loose, dict) {
   if (word.length < MIN_LENGTH) return { ok: false, reason: `Words need at least ${MIN_LENGTH} letters.` };
   if (!dict.has(word)) return { ok: false, reason: `${word} isn't in the dictionary.` };
+  if (!dict.isKnown(word)) return { ok: false, reason: `${word} is too obscure.` };
   const ways = waysToBuild(word, existing, loose);
   if (!ways.length) return { ok: false, reason: `The letters for ${word} aren't available.` };
   const legal = ways.filter(used => used.every(w => !dict.sameRoot(w.text, word)));

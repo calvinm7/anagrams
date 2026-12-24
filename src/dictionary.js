@@ -1,5 +1,9 @@
 import fs from 'node:fs';
 
+// A word can be played if at least this percentage of people in data/word-survey.txt know it.
+// Everyday words count as known, and data/word-fixes.txt settles words the survey missed or got wrong.
+export const KNOWN_BY = 70;
+
 // RIDE + D or R is covered by ED and ER, which also try the base with its E put back.
 const SUFFIXES = ['S', 'ES', 'ED', 'ING', 'ER', 'OR', 'EST', 'Y', 'LY', 'NESS', 'LESS',
   'FUL', 'ISH', 'ABLE', 'IBLE', 'MENT', 'ION', 'IST', 'ISM', 'IZE', 'EN', 'AL', 'IC', 'OUS', 'IVE'];
@@ -32,9 +36,24 @@ function affixBases(word) {
   return groups;
 }
 
+// Whether a listed form is spelled the usual way: BOXES, HAPPIEST and DICIER are, KINE and SPAKE are not.
+function isRegular(form, word) {
+  const stem = word.replace(/E?Y$/, 'I').replace(/E$/, '');
+  const bases = [word, stem, word + word.at(-1), word + 'K', word.replace(/IE$/, 'Y')];
+  return ['S', 'ES', 'ED', 'ER', 'EST', 'ING'].some(end => bases.some(b => b + end === form));
+}
+
+// SNOWMAN/SNOWMEN has the ending MAN/MEN, and REDRAW/REDREW has DRAW/DREW.
+function sharedEndings(form, word) {
+  const pairs = [];
+  for (let i = 1; i <= word.length - 3 && form.slice(0, i) === word.slice(0, i); i++) pairs.push([form.slice(i), word.slice(i)]);
+  return pairs;
+}
+
 export class Dictionary {
   // Each line is either "WORD" or "WORD definition <root=pos> [pos FORM, FORM]".
-  constructor(lines, exceptions = {}, common = []) {
+  // Without a survey every word counts as known.
+  constructor(lines, exceptions = {}, common = [], survey = null, fixes = []) {
     this.definitions = new Map();
     this.lemmas = new Map();
     this.common = new Set(common);
@@ -52,10 +71,36 @@ export class Dictionary {
     this.hasDefinitions = [...this.definitions.values()].some(Boolean);
     this.different = pairSet(exceptions.differentRoots);
     this.same = pairSet(exceptions.sameRoot);
+    this.playable = survey ? this.#knownWords(survey, fixes) : new Set(this.definitions.keys());
   }
 
-  get size() { return this.definitions.size; }
+  get size() { return this.playable.size; }
   has(word) { return this.definitions.has(word); }
+  isKnown(word) { return this.playable.has(word); }
+
+  #knownWords(survey, fixes) {
+    const percent = new Map(survey.filter(Boolean).map(line => line.split(' ')).map(([word, n]) => [word, Number(n)]));
+    const listed = fixes.filter(line => /^-?[A-Z]+$/.test(line));
+    const removed = new Set(listed.filter(w => w[0] === '-').map(w => w.slice(1)));
+    const added = listed.filter(w => w[0] !== '-');
+    const popular = [...percent].filter(([, n]) => n >= KNOWN_BY).map(([word]) => word);
+    const known = new Set([...popular, ...this.common, ...added].filter(w => this.has(w) && !removed.has(w)));
+
+    const forms = [];
+    for (const [word, def] of this.definitions) {
+      for (const [, list] of def.matchAll(/\[[a-z]+ ([^\]]*)\]/g))
+        for (const form of list.match(/[A-Z]+/g) ?? []) if (form !== word) forms.push([form, word]);
+      const [, singular] = /^([a-z]+) \[n\]$/.exec(def) ?? []; // SCREENINGS is "screening [n]"
+      if (singular) forms.push([word, singular.toUpperCase()]);
+    }
+    const irregular = new Set(forms.filter(([form, word]) => !isRegular(form, word)).map(pair => pair.join(' ')));
+    const headwords = new Set(known);
+    for (const [form, word] of forms) {
+      if (known.has(form) || removed.has(form) || percent.has(form) || !headwords.has(word)) continue;
+      if (!irregular.has(`${form} ${word}`) || sharedEndings(form, word).some(p => irregular.has(p.join(' ')) && headwords.has(p[0]))) known.add(form);
+    }
+    return known;
+  }
 
   #link(form, root) {
     if (form === root) return;
@@ -103,5 +148,6 @@ const pairSet = pairs => new Set((pairs ?? []).map(([a, b]) => pairKey(a, b)));
 
 export function loadDictionary(dataDir) {
   const lines = file => fs.readFileSync(`${dataDir}/${file}`, 'utf8').split('\n');
-  return new Dictionary(lines('NWL2023.txt'), JSON.parse(lines('root-exceptions.json').join('\n')), lines('common-words.txt'));
+  return new Dictionary(lines('NWL2023.txt'), JSON.parse(lines('root-exceptions.json').join('\n')), lines('common-words.txt'),
+    lines('word-survey.txt'), lines('word-fixes.txt'));
 }

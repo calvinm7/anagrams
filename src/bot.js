@@ -18,9 +18,9 @@ function tally(letters) {
   return counts;
 }
 
-const indexes = new WeakMap(); // dictionary -> its words with their letters already counted
+const indexes = new WeakMap(); // dictionary -> its playable words with their letters already counted
 function indexOf(dict) {
-  if (!indexes.has(dict)) indexes.set(dict, [...dict.definitions.keys()].map(text => ({ text, counts: tally(text) })));
+  if (!indexes.has(dict)) indexes.set(dict, [...dict.playable].map(text => ({ text, counts: tally(text) })));
   return indexes.get(dict);
 }
 
@@ -29,7 +29,7 @@ function covers(counts, need) {
   return true;
 }
 
-// Every dictionary word whose letters can be made from whole existing words plus at least one loose letter.
+// Every playable word whose letters can be made from whole existing words plus at least one loose letter.
 export function buildable(existing, loose, maxLetters, dict) {
   const board = tally(loose);
   const everything = tally([...loose, ...existing.flatMap(w => [...w.text])]);

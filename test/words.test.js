@@ -18,6 +18,22 @@ test('everyday words are in the list', () => {
 test('abbreviations are not words', () => {
   for (const w of ['JPG', 'ETC', 'HTML', 'LBS', 'PDF', 'MISC']) assert.equal(from([], w).ok, false, w);
 });
+test('words most people do not know are refused', () => {
+  for (const w of 'DUIT GUNTER LOID SICE QUOD OPA QAT SUQ CWM AAL ZAX OROIDE PHT ATS GOS SPAKE KINE'.split(' '))
+    assert.equal(from([], w).reason, `${w} is too obscure.`);
+});
+test('words most people know are kept, with their forms', () => {
+  for (const w of ('YUM EMU ORB OAT ZEN MODEM SAMBA EMOJI SELFIES RAMEN VAPED MEH COLOURED RECOGNISE EMUS ORBS SCREENINGS TRAVELLED '
+    + 'JOKIER DICIEST SMILIES SNOWMEN REDREW BABYSAT OVERPAID DWARVES GEESE').split(' '))
+    assert.ok(from([], w).ok, `${w}: ${from([], w).reason}`);
+});
+test('every word fix is a listed word, given once', () => {
+  const fixes = fs.readFileSync(new URL('../data/word-fixes.txt', import.meta.url), 'utf8').split('\n').filter(l => l && l[0] !== '#');
+  const words = fixes.map(l => l.replace(/^-/, ''));
+  assert.deepEqual(words.filter(w => !dict.has(w)), []);
+  assert.deepEqual(words.filter((w, i) => words.indexOf(w) !== i), []);
+  for (const l of fixes) assert.equal(dict.isKnown(l.replace(/^-/, '')), l[0] !== '-', l);
+});
 test('new words may end in -S or -ING when the root changes', () => {
   for (const [old, word] of [['RIDE', 'SIRED'], ['NOT', 'TONS'], ['TON', 'SNOT'], ['OX', 'BOX'], ['RIDE', 'DRIES'], ['GIN', 'RINGS'], ['RAN', 'EARNING'],
     ['CAR', 'CARD'], ['TEA', 'TEAR'], ['CORN', 'CORNER'], ['PART', 'PARTY'], ['TEMP', 'TEMPERS']])
