@@ -1,7 +1,9 @@
 const $ = id => document.getElementById(id);
 const COLORS = ['#e8b04b', '#6fb7c9', '#d9785f', '#8fbf72', '#b796d6', '#e59ab5'];
-const roomInUrl = location.pathname.match(/^\/r\/([A-Za-z]{4})$/)?.[1].toUpperCase();
+let roomInUrl = location.pathname.match(/^\/r\/([A-Za-z]{4})$/)?.[1].toUpperCase();
 let me = null, state = null, clockOffset = 0, stream = null, newsTimer;
+const touch = matchMedia('(pointer: coarse)'); // phones and tablets
+const sideways = matchMedia('(orientation: landscape) and (max-height: 500px)');
 
 const el = (tag, cls, text) => {
   const e = document.createElement(tag);
@@ -16,8 +18,11 @@ const store = {
 const serverNow = () => Date.now() + clockOffset;
 
 async function post(path, body) {
-  const res = await fetch('/api/' + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-  const data = await res.json();
+  let res, data;
+  try {
+    res = await fetch('/api/' + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    data = await res.json();
+  } catch { throw new Error("Couldn't reach the game. Try again."); }
   if (!res.ok) throw Object.assign(new Error(data.error), { status: res.status });
   return data;
 }
@@ -50,7 +55,7 @@ function show(id) { for (const s of ['home', 'lobby', 'game']) $(s).hidden = s !
 // ---------- rules ----------
 $('rulesOpen').onclick = () => $('rules').showModal();
 $('rules').onclick = e => { if (e.target === $('rules')) $('rules').close(); }; // the backdrop counts as the dialog
-$('rules').onclose = () => { if (isLive()) $('word').focus(); };
+$('rules').onclose = focusWord;
 
 // ---------- home ----------
 function showHome(error = '') {
@@ -63,13 +68,18 @@ function showHome(error = '') {
 $('homeForm').onsubmit = async e => {
   e.preventDefault();
   $('homeError').textContent = '';
+  $('homeGo').disabled = true; // a second press would open a second room
   const name = $('name').value;
   try {
     const joined = roomInUrl ? await post('join', { code: roomInUrl, name }) : await post('create', { name });
     store.set('seat:' + joined.code, joined.token);
     history.replaceState(null, '', '/r/' + joined.code);
     connect(joined);
-  } catch (err) { $('homeError').textContent = err.message; }
+  } catch (err) {
+    if (err.status === 404) { roomInUrl = null; history.replaceState(null, '', '/'); showHome(err.message); }
+    else $('homeError').textContent = err.message;
+  }
+  $('homeGo').disabled = false;
 };
 $('codeForm').onsubmit = e => { e.preventDefault(); location.href = '/r/' + encodeURIComponent($('code').value.trim()); };
 
@@ -80,28 +90,47 @@ function connect(seat) {
   watch();
 }
 
-let streamId = null, offlineTimer;
+// A connection can die without the browser noticing, for example when a phone sleeps or changes networks.
+const SILENT_MS = 12000; // the server sends something every 5 seconds
+let streamId = null, offlineTimer, silentTimer, heardAt = 0;
+const lost = () => offlineTimer ??= setTimeout(() => $('offline').hidden = false, 2500); // brief drops are normal
+const reconnect = () => { lost(); watch(); };
+const alive = () => { heardAt = Date.now(); clearTimeout(silentTimer); silentTimer = setTimeout(reconnect, SILENT_MS); };
+const hangUp = () => { clearTimeout(silentTimer); stream.close(); };
+addEventListener('online', () => { if (me && !idle) reconnect(); });
+// Timers stop while a phone sleeps, so check as soon as it wakes.
+addEventListener('visibilitychange', () => { if (!document.hidden && me && !idle && Date.now() - heardAt > SILENT_MS) reconnect(); });
+
 function watch() {
-  stream = new EventSource(`/api/events?code=${me.code}&token=${me.token}`);
+  stream?.close(); // two open streams would take turns drawing their own room
+  alive();
+  const mine = stream = new EventSource(`/api/events?code=${me.code}&token=${me.token}`);
   stream.addEventListener('hello', e => {
     streamId = JSON.parse(e.data).stream;
     clearTimeout(offlineTimer);
     offlineTimer = null;
     $('offline').hidden = true;
   });
-  stream.addEventListener('state', e => { state = JSON.parse(e.data); render(); });
+  stream.addEventListener('state', e => {
+    state = JSON.parse(e.data);
+    render();
+    if (state.dropped) reconnect(); // another tab with this seat was closed; this one is still here
+  });
   stream.addEventListener('notice', e => news(JSON.parse(e.data)));
+  for (const type of ['hello', 'state', 'notice', 'beat']) stream.addEventListener(type, () => { if (stream === mine) alive(); });
   stream.onerror = async () => {
-    offlineTimer ??= setTimeout(() => $('offline').hidden = false, 2500); // brief drops are normal
-    if (stream.readyState !== EventSource.CLOSED) return;
+    lost();
+    if (mine.readyState !== EventSource.CLOSED) return;
     try { await act('check'); } catch (e) {
       if (e.status === 404) {
+        hangUp();
         store.set('seat:' + me.code, null);
+        me = null;
         if (state) location.href = '/'; else showHome();
         return;
       }
     }
-    setTimeout(watch, 1500);
+    setTimeout(() => { if (stream === mine) watch(); }, 1500);
   };
 }
 addEventListener('pagehide', () => {
@@ -141,7 +170,7 @@ function renderLobby() {
   $('start').disabled = !ready;
   const lines = [!ready ? 'Waiting for at least one more player.' : host ? '' : 'Waiting for the host to start.'];
   $('mic').hidden = voice.ready || !!voice.problem();
-  lines.push(voice.problem() ?? (voice.ready ? 'Your microphone is ready. It only listens while you hold space or use the mic button.'
+  lines.push(voice.problem() ?? (voice.ready ? `Your microphone is ready. It only listens while you ${touch.matches ? '' : 'hold space or '}use the mic button.`
     : 'You can type words or say them.'));
   $('lobbyNote').textContent = lines.filter(Boolean).join(' ');
 }
@@ -161,7 +190,7 @@ $('copy').onclick = async () => {
 };
 $('start').onclick = () => lobbyAct('start');
 $('mic').onclick = async () => {
-  try { await voice.enable(); $('lobbyError').textContent = ''; } catch { $('lobbyError').textContent = 'Chrome was not allowed to use the microphone.'; }
+  try { await voice.enable(); $('lobbyError').textContent = ''; } catch { $('lobbyError').textContent = MIC_BLOCKED; }
   render();
 };
 $('again').onclick = () => quietAct('lobby');
@@ -172,7 +201,7 @@ const tileEls = new Map();
 function seatHeader(p) {
   const who = el('div', `who${p.id === state.turnId ? ' turn' : ''}${p.connected ? '' : ' away'}`);
   who.style.setProperty('--c', COLORS[p.color]);
-  who.append(avatar(p), el('span', 'name', p.id === state.you ? `${p.name} (you)` : p.name), el('span', 'score', p.score));
+  who.append(avatar(p), el('span', 'name', p.id === state.you && !touch.matches ? `${p.name} (you)` : p.name), el('span', 'score', p.score));
   return who;
 }
 
@@ -190,12 +219,13 @@ function renderGame() {
     if (p === mine) $('me').replaceChildren(seatHeader(p), rack);
     else { const s = el('section', 'seat'); s.append(seatHeader(p), rack); return s; }
   }).filter(Boolean);
+  document.body.style.setProperty('--seats', seats.length);
   $('opponents').replaceChildren(...seats);
   placeTiles();
 
   $('talk').disabled = !!voice.problem();
   $('talk').title = voice.problem() ?? 'Hold to talk, or click once to start and again to stop';
-  if (isLive() && document.activeElement !== $('word')) $('word').focus();
+  focusWord();
 
   const over = state.phase === 'over';
   $('over').hidden = !over;
@@ -209,45 +239,52 @@ function renderGame() {
   tick();
 }
 
-// Largest tile size at which every word fits in the rack, wrapping whole words.
-function layoutRack(rect, words) {
-  for (let size = 42; ; size -= 2) {
-    const gap = size * 0.5, step = size + 1, lines = [];
-    for (const w of words) {
-      const width = w.tiles.length * step, line = lines.at(-1);
-      if (line && line.width + gap + width <= rect.width) { line.words.push(w); line.width += gap + width; }
-      else lines.push({ words: [w], width });
-    }
-    const fits = lines.length * (size + 6) - 6 <= rect.height && lines.every(l => l.width <= rect.width);
-    if (!fits && size > 12) continue;
-    const spots = new Map();
-    lines.forEach((line, row) => {
-      let x = rect.left + (rect.width - line.width) / 2;
-      for (const w of line.words) {
-        w.tiles.forEach((id, i) => spots.set(id, { x: x + (i + 0.5) * step, y: rect.top + row * (size + 6) + size / 2, size, r: 0 }));
-        x += w.tiles.length * step + gap;
-      }
-    });
-    return spots;
+const wordsIn = rack => state.words.filter(w => w.owner === rack.dataset.owner);
+
+// Phones only. Words take room from the pile when they would get too small, and give none back, so the pile rarely moves.
+let grown = {};
+function sizeRows() {
+  const { rack: rackFit, grow } = fit();
+  const mine = $('me').querySelector('.rack'), theirs = [...document.querySelectorAll('.seat .rack')];
+  const width = mine.clientWidth, shortest = document.querySelector('.who').offsetHeight;
+  const setGrowth = () => { for (const k of ['me', 'opponents']) document.body.style.setProperty(`--${k}-grown`, `${grown[k]}px`); };
+  const area = $('opponents'), room = () => theirs.reduce((n, r) => n + r.clientHeight, 0);
+  const key = [innerWidth, innerHeight, state.players.length, state.tiles[0].x].join();
+  if (grown.key !== key) { grown = { key, me: 0, opponents: 0 }; setGrowth(); }
+  for (const r of theirs) r.parentElement.style.flex = '';
+  if (!sideways.matches) {
+    const spare = (1 - grow.pileShare) * ($('middle').clientHeight + grown.me + grown.opponents);
+    const tall = words => wrapWords(words, width, grow.below, rackFit).height;
+    const short = { me: tall(wordsIn(mine)) - mine.clientHeight, opponents: theirs.reduce((n, r) => n + Math.max(shortest, tall(wordsIn(r))), 0) - room() };
+    for (const k in short) while (short[k] > 0 && grown.me + grown.opponents + grow.by <= spare) { grown[k] += grow.by; short[k] -= grow.by; }
+    setGrowth();
   }
+  shareRows(theirs.map(wordsIn), width, room(), shortest, rackFit).forEach((h, i) => { theirs[i].parentElement.style.flex = `0 0 ${h}px`; });
 }
 
-// Only recomputed for a new game or window size, so tiles never shift during play.
+// Only recomputed for a new game or window size, or when words take room from the pile, so tiles rarely shift during play.
+const fit = () => touch.matches ? FIT.touch : FIT.desktop;
 let tableCache = {};
 function tableLayout({ width, height }) {
-  const key = [width, height, ...state.tiles.map(t => t.x)].join();
-  if (tableCache.key !== key) tableCache = { key, ...spreadTiles(state.tiles, width, height) };
+  const key = [touch.matches, width, height, ...state.tiles.map(t => t.x)].join();
+  if (tableCache.key !== key) {
+    const taken = new Set(touch.matches ? state.words.flatMap(w => w.tiles) : []);
+    const tiles = state.tiles.filter(t => !taken.has(t.id)), { size, spots } = spreadTiles(tiles, width, height, fit().pile);
+    tableCache = { key, size, spots: [] };
+    tiles.forEach((t, i) => { tableCache.spots[t.id] = spots[i]; });
+  }
   return tableCache;
 }
 
 function placeTiles() {
+  if (touch.matches) sizeRows();
+  const { pile, rack: rackFit } = fit();
   const mid = $('middle').getBoundingClientRect();
   const { size, spots: table } = tableLayout(mid);
   document.documentElement.style.setProperty('--t', size + 'px');
   const spots = new Map();
   for (const rack of document.querySelectorAll('.rack')) {
-    const words = state.words.filter(w => w.owner === rack.dataset.owner);
-    for (const [id, s] of layoutRack(rack.getBoundingClientRect(), words)) spots.set(id, s);
+    for (const [id, s] of layoutRack(rack.getBoundingClientRect(), wordsIn(rack), rack.dataset.owner === state.you ? rackFit.mine : rackFit.theirs, rackFit)) spots.set(id, s);
   }
   const canFlip = state.turnId === state.you;
   const seen = new Set();
@@ -268,7 +305,7 @@ function placeTiles() {
       e.offsetWidth; // start from the middle so the tiles spread out
       tileEls.set(t.id, e);
     }
-    const spot = spots.get(t.id) ?? { x: mid.left + table[t.id].x, y: mid.top + table[t.id].y, size, r: t.r };
+    const spot = spots.get(t.id) ?? { x: mid.left + table[t.id].x, y: mid.top + table[t.id].y, size: t.letter ? size * pile.raised : size, r: t.r * pile.tilt };
     const face = e.querySelector('.face');
     if (!t.letter) face.textContent = '';
     else if (!face.textContent) face.append(t.letter, el('small', '', t.points));
@@ -295,8 +332,9 @@ function tick() {
   const turn = state.players.find(p => p.id === state.turnId);
   $('turn').textContent = state.paused ? 'Paused' : state.phase === 'final' ? `Last words: ${secs}s`
     : state.phase === 'over' ? 'Game over'
-    : `${turn?.id === state.you ? 'Your turn: click a tile' : `${turn?.name}'s turn to flip`}${secs != null ? ` (${secs}s)` : ''}`;
-  $('left').textContent = `${state.tiles.filter(t => !t.letter).length} tiles left`;
+    : `${turn?.id === state.you ? `Your turn: ${touch.matches ? 'tap' : 'click'} a tile` : `${turn?.name}'s turn to flip`}${secs != null ? ` (${secs}s)` : ''}`;
+  const left = state.tiles.filter(t => !t.letter).length;
+  $('left').textContent = `${left} ${left === 1 ? 'tile' : 'tiles'} left`;
 }
 setInterval(tick, 100);
 let resizeTimer;
@@ -305,15 +343,66 @@ addEventListener('resize', () => {
   resizeTimer = setTimeout(() => { if (state && !$('game').hidden) placeTiles(); }, 120);
 });
 
+// Tiles are small under a finger, so a tap anywhere on the pile flips the closest one.
+$('middle').onclick = e => {
+  if (!touch.matches || state.turnId !== state.you) return;
+  const mid = $('middle').getBoundingClientRect(), { spots } = tableLayout(mid);
+  const distance = t => Math.hypot(mid.left + spots[t.id].x - e.clientX, mid.top + spots[t.id].y - e.clientY);
+  const [closest] = state.tiles.filter(t => !t.letter).sort((a, b) => distance(a) - distance(b));
+  if (closest) quietAct('flip', { tileId: closest.id });
+};
+
 $('claim').onsubmit = e => {
   e.preventDefault();
   const word = $('word').value.trim();
   $('word').value = '';
   voice.heard = '';
-  if (word) quietAct('claim', { words: [word], at: serverNow() });
+  if (word) act('claim', { words: [word], at: serverNow() }).catch(e => {
+    if (!e.status && !$('word').value) $('word').value = word; // it never arrived, so leave it ready to send again
+    news({ kind: 'refused', text: e.message });
+  });
 };
 
+// ---------- built-in keyboard ----------
+// The phone's own keyboard would cover half the board, so touch screens get one drawn inside the game.
+function typeKey(key) {
+  const word = $('word');
+  if (key === 'Enter') $('claim').requestSubmit();
+  else if (key === 'Backspace') word.value = word.value.slice(0, -1);
+  else if (/^[a-z]$/i.test(key) && word.value.length < word.maxLength) word.value += key;
+}
+function keyButton(key, label = key, cls = '') {
+  const b = el('button', cls);
+  b.type = 'button';
+  b.tabIndex = -1;
+  if (key === 'Backspace') {
+    b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5h11v14H9l-6-7 6-7ZM12 9.500l5 5M17 9.500l-5 5"/></svg>';
+    b.setAttribute('aria-label', label);
+  } else b.textContent = label;
+  b.onpointerdown = e => { e.preventDefault(); typeKey(key); }; // sooner than a click, for fast typing
+  b.onclick = e => { if (!e.detail) typeKey(key); };
+  return b;
+}
+for (const letters of ['QWERTYUIOP', 'ASDFGHJKL', 'ZXCVBNM']) {
+  const row = el('div');
+  row.append(...[...letters].map(l => keyButton(l)));
+  $('keys').append(row);
+}
+$('keys').lastChild.prepend(keyButton('Enter', 'Enter', 'wide enter'));
+$('keys').lastChild.append(keyButton('Backspace', 'Delete', 'wide'));
+
+const TYPING_HINT = $('word').placeholder;
+function useInput() {
+  document.body.classList.toggle('touch', touch.matches);
+  document.body.classList.toggle('sideways', touch.matches && sideways.matches);
+  $('word').readOnly = touch.matches; // keeps the phone's keyboard away
+  $('word').placeholder = touch.matches ? 'Type a word' : TYPING_HINT;
+  if (state) render();
+}
+touch.onchange = sideways.onchange = useInput;
+
 // ---------- voice ----------
+const MIC_BLOCKED = 'Your browser was not allowed to use the microphone.';
 const Recognition = window.SpeechRecognition ?? window.webkitSpeechRecognition;
 const LOUD = 0.02;
 const voice = {
@@ -342,8 +431,8 @@ const voice = {
     if (this.problem()) return news({ kind: 'refused', text: this.problem() });
     if (!this.ready) {
       this.busy = true;
-      try { await this.enable(); news({ kind: '', text: 'Microphone is on. Hold space again and say a word.' }); }
-      catch { news({ kind: 'refused', text: 'Chrome was not allowed to use the microphone. You can still type.' }); }
+      try { await this.enable(); news({ kind: '', text: `Microphone is on. Hold ${touch.matches ? 'the mic button' : 'space'} again and say a word.` }); }
+      catch { news({ kind: 'refused', text: `${MIC_BLOCKED} You can still type.` }); }
       this.busy = false;
       return;
     }
@@ -377,7 +466,7 @@ const voice = {
       if (heard.length) quietAct('claim', { words: heard, spoken: true, at: announced || undefined });
       else {
         if (announced) quietAct('speechEnd');
-        news({ kind: 'refused', text: failed === 'network' ? 'Speech recognition is offline. You can still type.' : failed === 'not-allowed' ? 'Chrome was not allowed to use the microphone.' : "Didn't catch that. Try again." });
+        news({ kind: 'refused', text: failed === 'network' ? 'Speech recognition is offline. You can still type.' : failed === 'not-allowed' || failed === 'service-not-allowed' ? MIC_BLOCKED : "Didn't catch that. Try again." });
       }
     };
     const samples = new Float32Array(this.meter.fftSize);
@@ -421,14 +510,20 @@ addEventListener('pointerup', () => {
   Date.now() - pressedAt < QUICK_MS ? voice.latch() : voice.release();
   pressedAt = 0;
 });
+addEventListener('pointercancel', () => { if (pressedAt) voice.release(); pressedAt = 0; }); // the phone took over the touch
 $('talk').onclick = e => { // keyboard activation only; the pointer is handled above
   if (e.detail) return;
   if (voice.latched) voice.release(); else { voice.press(); voice.latch(); }
 };
 
 const isLive = () => !$('game').hidden && !$('rules').open && !state?.paused && ['playing', 'final'].includes(state?.phase);
+function focusWord() { if (!touch.matches && isLive() && document.activeElement !== $('word')) $('word').focus(); }
 addEventListener('keydown', e => {
   if (e.code === 'Space' && isLive()) { e.preventDefault(); if (!e.repeat) voice.press(); }
+  else if (touch.matches && isLive() && !e.metaKey && !e.ctrlKey && e.target.tagName !== 'BUTTON') { // a real keyboard on a tablet
+    if (e.key === 'Backspace') e.preventDefault(); // Safari may go back a page
+    typeKey(e.key);
+  }
 });
 addEventListener('keyup', e => { if (e.code === 'Space') { if (isLive()) e.preventDefault(); voice.release(); } });
 addEventListener('blur', () => voice.release());
@@ -443,7 +538,7 @@ function stayAwake() {
   idleTimer = setTimeout(() => {
     if (!state || ['playing', 'final'].includes(state.phase)) return stayAwake();
     idle = true;
-    stream.close();
+    hangUp();
     renderPaused();
   }, IDLE_MS);
 }
@@ -464,5 +559,6 @@ function render() { state.phase === 'lobby' ? renderLobby() : renderGame(); rend
 for (const [i, l] of [...'ANAGRAMS'].entries()) {
   const t = el('i', 'up'); t.append(el('span', 'face', l)); $('home').querySelector('.logo').append(t);
 }
+useInput();
 const saved = roomInUrl && store.get('seat:' + roomInUrl);
 if (saved) connect({ code: roomInUrl, token: saved }); else showHome();

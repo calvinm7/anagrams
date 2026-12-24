@@ -20,7 +20,7 @@ const store = process.env.REDIS_URL ? new RedisStore(process.env.REDIS_URL) : ne
 const handle = createApp({ store, dict, shareOrigin });
 
 http.createServer((req, res) => {
-  const { pathname } = new URL(req.url, 'http://x');
+  const pathname = req.url.split('?')[0];
   if (pathname.startsWith('/api/')) return handle(req, res);
   const isPage = pathname === '/' || /^\/r\/[A-Za-z]{4}$/.test(pathname);
   const type = isPage ? 'text/html' : FILES[pathname];

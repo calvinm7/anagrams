@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import net from 'node:net';
 import { createApp } from '../src/app.js';
 import { Dictionary } from '../src/dictionary.js';
 import { TIMING } from '../src/room.js';
@@ -34,6 +35,7 @@ async function server(options) {
   await new Promise(r => s.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${s.address().port}/api/`;
   return {
+    port: s.address().port,
     stop: () => { s.close(); s.closeAllConnections(); },
     post: async (path, body) => { const r = await fetch(base + path, { method: 'POST', body: JSON.stringify(body) }); return { status: r.status, ...(await r.json()) }; },
     listen(seat) {
@@ -117,4 +119,38 @@ test('rejoining while the last connection closes still gets live updates', { tim
     await until(() => next.state.tiles.filter(x => x.letter).length > up, 2000);
     last = next;
   }
+});
+
+test('a connection too slow to finish closing does not bring the server down', { timeout: 20000 }, async t => {
+  const one = await server({ streamMs: 1500, timing: { ...TIMING, turnMs: 20 } });
+  const sockets = [];
+  t.after(() => { sockets.forEach(s => s.destroy()); one.stop(); });
+  const ann = await one.post('create', { name: 'Ann' }), bo = await one.post('join', { code: ann.code, name: 'Bo' });
+  for (const { code, token } of [ann, bo]) {
+    const socket = net.connect(one.port, '127.0.0.1').on('error', () => {});
+    socket.write(`GET /api/events?code=${code}&token=${token} HTTP/1.1\r\nHost: x\r\n\r\n`);
+    if (token === bo.token) socket.pause(); // Bo's phone stops reading
+    else socket.resume();
+    sockets.push(socket);
+  }
+  await sleep(200);
+  await one.post('act', { ...ann, type: 'start' });
+  // The state is sent on every change, so Bo's connection backs up and is still closing when more arrives.
+  for (const end = Date.now() + 4000; Date.now() < end;) await Promise.all(Array.from({ length: 5 }, () => one.post('act', { ...ann, type: 'claim', words: ['ZZZ'], at: Date.now() })));
+  assert.equal((await one.post('act', { ...ann, type: 'check' })).status, 200);
+});
+
+test('closing one of two tabs with the same seat tells the other to reconnect', { timeout: 10000 }, async t => {
+  const one = await server();
+  const listeners = [];
+  t.after(() => { listeners.forEach(l => l.stop.abort()); one.stop(); });
+  const ann = await one.post('create', { name: 'Ann' });
+  const first = one.listen(ann);
+  listeners.push(first);
+  await until(() => first.state);
+  const second = one.listen(ann);
+  await until(() => second.state);
+  assert.equal(first.state.dropped, false);
+  second.stop.abort();
+  await until(() => first.state.dropped);
 });

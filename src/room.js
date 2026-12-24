@@ -280,6 +280,7 @@ export class Room {
     const d = this.data;
     return {
       code: d.code, phase: d.phase, you: playerId, hostId: this.host?.id,
+      dropped: !!d.players.find(p => p.id === playerId)?.awaySince, // seen only by a page whose twin in another tab was closed
       turnId: d.phase === 'playing' ? this.current?.id : null, deadline: d.deadline, paused: !!d.paused,
       players: d.players.map(p => ({
         id: p.id, name: p.name, color: p.color, connected: p.connected, bot: p.bot,

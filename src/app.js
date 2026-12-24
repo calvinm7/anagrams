@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { GoneError, Room } from './room.js';
 
+const BEAT_MS = 5000; // the page takes a longer silence than SILENT_MS in public/app.js for a dead connection
+
 // Handles every /api request. Several copies may run at once; the store keeps them in agreement.
 export function createApp({ store, dict, shareOrigin = null, streamMs = null, timing }) {
   const watched = new Map(); // code -> { streams, timer, version }
@@ -90,8 +92,12 @@ export function createApp({ store, dict, shareOrigin = null, streamMs = null, ti
     if (latest.version > watch.version) show(code, latest);
     else write(stream, 'state', { ...watch.room.view(stream.playerId), shareOrigin });
 
-    const beat = setInterval(() => res.write(': beat\n\n'), 15000);
-    const limit = streamMs && setTimeout(() => res.end(), streamMs); // the page reconnects by itself
+    const beat = setInterval(() => write(stream, 'beat', {}), BEAT_MS);
+    const limit = streamMs && setTimeout(() => { // the page reconnects by itself
+      clearInterval(beat);
+      watch.streams.delete(stream); // a slow connection takes a while to close, and writing to it after this would throw
+      res.end();
+    }, streamMs);
     await ended;
     clearInterval(beat);
     clearTimeout(limit);

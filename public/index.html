@@ -19,7 +19,7 @@
   </form>
   <form id="codeForm">
     <label for="code">Have a room code?</label>
-    <div class="row"><input id="code" maxlength="4" autocomplete="off" required><button>Go</button></div>
+    <div class="row"><input id="code" maxlength="4" pattern="[A-Za-z]{4}" title="A room code is 4 letters" autocomplete="off" required><button>Go</button></div>
   </form>
 </main>
 
@@ -52,6 +52,7 @@
       <button type="button" id="talk"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3ZM5.500 11.500a6.500 6.500 0 0 0 13 0M12 18v3"/></svg><span>Talk</span></button>
     </form>
     <p id="left"></p>
+    <div id="keys"></div>
   </footer>
   <div id="over" hidden>
     <h2></h2><ol></ol>

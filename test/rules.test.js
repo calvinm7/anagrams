@@ -166,15 +166,30 @@ test('a whole game finishes, with every tile accounted for', () => {
   for (const w of g.room.data.words) assert.equal(w.tiles.map(i => g.room.data.tiles[i].letter).join(''), w.text);
 });
 
-test('tiles on the table never overlap, at any laptop window size', () => {
-  const page = vm.createContext({ Math });
-  vm.runInContext(fs.readFileSync(new URL('../public/layout.js', import.meta.url), 'utf8'), page);
-  for (const [w, h] of [[1150, 260], [1380, 420], [1850, 640], [600, 250], [1000, 200]]) for (let game = 0; game < 8; game++) {
+const page = vm.createContext({ Math });
+vm.runInContext(fs.readFileSync(new URL('../public/layout.js', import.meta.url), 'utf8'), page);
+const FIT = vm.runInContext('FIT', page);
+
+function pilesNeverOverlap(sizes, fit, smallest) {
+  for (const [w, h] of sizes) for (let game = 0; game < 8; game++) {
     const tiles = scatter(98).map((s, i) => ({ ...s, id: i }));
-    const { size, spots } = page.spreadTiles(tiles, w, h);
+    const { size, spots } = page.spreadTiles(tiles, w, h, fit);
     if (!game) console.log(`${w}x${h}: ${size.toFixed(1)}px tiles`);
-    assert.ok(size > 16, `tiles shrank to ${size}`);
+    assert.ok(size > smallest, `tiles shrank to ${size}`);
     for (let i = 0; i < 98; i++) for (let j = i + 1; j < 98; j++) assert.equal(page.squaresTouch(spots[i], spots[j], size), false);
     assert.ok(spots.every(s => s.x > 0 && s.x < w && s.y > 0 && s.y < h));
   }
+}
+test('tiles on the table never overlap, at any laptop window size', () =>
+  pilesNeverOverlap([[1150, 260], [1380, 420], [1850, 640], [600, 250], [1000, 200]], FIT.desktop.pile, 16));
+test('tiles on the table never overlap, at any phone size', () =>
+  pilesNeverOverlap([[378, 330], [308, 190], [400, 440], [410, 330], [363, 130]], FIT.touch.pile, 14));
+
+test('every word fits beside its player on a phone', () => {
+  const row = { left: 140, top: 10, width: 230, height: 40 };
+  let id = 0;
+  const words = ['STONE', 'QUIET', 'LID', 'FERAL', 'GOATS', 'JAR'].map(text => ({ tiles: [...text].map(() => id++) }));
+  const spots = [...page.layoutRack(row, words, FIT.touch.rack.theirs, FIT.touch.rack).values()];
+  assert.equal(spots.length, id);
+  assert.ok(spots.every(s => s.x - s.size / 2 >= row.left && s.x + s.size / 2 <= row.left + row.width && s.y - s.size / 2 >= row.top && s.y + s.size / 2 <= row.top + row.height));
 });
